@@ -158,6 +158,8 @@ function upcoming(){
       if(S.pre>0&&at-S.pre*60000>now)out.push({id:'p'+k+p.id+'pre',at:at-S.pre*60000,title:'باقي '+dur(S.pre)+' على صلاة '+p.name,body:fmt(p.min)});
     }
   }
+  for(let dd=0;dd<3;dd++){const d=addDays(new Date(),dd),k=key(d),mid=new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
+    for(const h of S.habits){if(!h.time||(h.log||{})[k])continue;const at=mid+toMin(h.time)*60000;if(at>now)out.push({id:'h'+h.id+k,at,title:'وقت عادتك: '+h.title,body:'سجّلها في التطبيق إذا خلصتها'})}}
   return out.sort((a,b)=>a.at-b.at).slice(0,100);
 }
 function syncNative(){if(NATIVE)try{window.Android.syncReminders(JSON.stringify(upcoming()))}catch(e){}}
@@ -199,6 +201,7 @@ function vToday(){
   (S.name?'':'<form class="card row" id="nameF"><label for="nm" class="mute" style="flex:none">وش اسمك؟</label><input id="nm" class="inp" autocomplete="given-name"><button class="btn">حفظ</button></form>')+
   '<a href="#prayer" class="hero" style="text-decoration:none"><span class="s">الصلاة القادمة · '+esc(CITIES[S.city][0])+'</span><span class="row" style="justify-content:space-between"><span class="b">'+np.name+' '+fmt(np.min)+'</span><span class="g">بعد '+dur(np.left)+'</span></span></a>'+
   '<form class="ask" id="quick"><label for="qa" style="position:absolute;width:1px;height:1px;overflow:hidden">اطلب من المساعد</label><input id="qa" class="inp" placeholder="اطلب أي شي… مثل: ذكّرني بكرة ٩ الصبح أتصل على أبوي"><button class="mic" aria-label="إرسال للمساعد">'+ic('assistant',22,2)+'</button></form>'+
+  '<button class="card row" data-say="رتّب لي يومي واقترح علي بناءً على عاداتي وجدولي" style="border:1px solid var(--line);text-align:start;width:100%"><span style="width:40px;height:40px;border-radius:12px;background:var(--warm);color:var(--warmT);display:grid;place-items:center;flex:none">'+ic('assistant',20)+'</span><span style="display:flex;flex-direction:column;flex:1"><b>اقترح علي خطة اليوم</b><span class="mute">المساعد يحلل عاداتك وجدولك ويقترح، وأنت توافق</span></span></button>'+
   '<h2>جدول اليوم</h2><div class="list">'+(list.length?list.map(itemRow).join(''):'<div class="empty">يومك فاضي. اكتب للمساعد وش عندك، أو أضف من الجدول.</div>')+'</div>'+
   (up?'<div class="chips">'+up+'</div>':'')+
   '<a href="#habits" class="card row" style="text-decoration:none;color:inherit;justify-content:space-between"><span><b>العادات</b><br><span class="mute">'+(S.habits.length?'خلّصت '+ar(hd)+' من '+ar(S.habits.length)+' اليوم':'ابدأ عادة جديدة')+'</span></span>'+ic('habits',26)+'</a>'+
@@ -220,13 +223,59 @@ function vSchedule(){
   '<div class="list">'+all.map(x=>x.html).join('')+'</div>';
 }
 let chat=ss.get('chat',[]),pending=null,busy=false;
+const lsGet=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+const lsSet=(k,v)=>{try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}};
+const MODELS=[['claude-haiku-5-5','سريع واقتصادي'],['claude-sonnet-5-5','أذكى وأدق']];
+const aiMode=()=>SAMPLE?'claude':lsGet('sramadah-key')?'key':'';
+function aiSettings(){
+  const m=aiMode(),k=lsGet('sramadah-key'),model=lsGet('sramadah-model')||MODELS[0][0];
+  const badge=m==='claude'?'<span style="color:var(--tealT)">● المساعد الذكي شغّال</span>':m==='key'?'<span style="color:var(--tealT)">● المساعد الذكي شغّال بمفتاحك</span>':'<span style="color:var(--warmT)">● المساعد الذكي غير مفعّل</span>';
+  if(m==='claude')return '<div class="mute">'+badge+'</div>';
+  return '<details class="card"'+(m?'':' open')+'><summary>'+badge+'</summary><form id="keyF" style="display:flex;flex-direction:column;gap:10px">'+
+  '<span class="mute">عشان يفهم ويحلل ويقترح، المساعد يحتاج مفتاح Claude API من حسابك في Anthropic. المفتاح ينحفظ في جوالك بس، ويروح مباشرة لـ Anthropic، والاستخدام ينحسب على حسابك.</span>'+
+  '<a href="https://console.anthropic.com/settings/keys" style="color:var(--tealT);font-size:14px">احصل على مفتاح من console.anthropic.com</a>'+
+  '<label class="field">مفتاح API<input id="apik" type="password" autocomplete="off" spellcheck="false" dir="ltr" placeholder="'+(k?'محفوظ ••••'+esc(k.slice(-4)):'sk-ant-…')+'"></label>'+
+  '<label class="field">النموذج<select id="apim">'+MODELS.map(([v,l])=>'<option value="'+v+'"'+(v===model?' selected':'')+'>'+l+'</option>').join('')+'</select></label>'+
+  '<div class="row"><button class="btn" style="flex:1">حفظ</button>'+(k?'<button type="button" class="btn alt" id="keyDel" style="flex:1">حذف المفتاح</button>':'')+'</div></form></details>';
+}
+function actInfo(a){
+  const it=a.id?S.items.find(i=>i.id===a.id):null,h=a.id?S.habits.find(x=>x.id===a.id):null;
+  switch(a.type){
+    case 'event':case 'task':return['schedule',a.title,(a.type==='event'?'موعد جديد':'مهمة جديدة')+' · '+descDate(a),1];
+    case 'habit':return['habits',a.title,'عادة جديدة'+(a.time?' · تذكير يومي '+fmt(toMin(a.time)):''),1];
+    case 'done':return it?['tick',it.title,'تعليمها كمنجزة',1]:null;
+    case 'delete':return it?['x',it.title,'حذف من الجدول',1]:null;
+    case 'move':return it?['schedule',it.title,'نقلها إلى '+descDate({date:a.date||it.date,time:a.time===undefined?it.time:a.time}),1]:null;
+    case 'log_habit':return h?['habits',h.title,'تسجيلها كمنجزة '+(a.date&&a.date!==key(new Date())?descDate({date:a.date}):'اليوم'),1]:null;
+    case 'habit_time':return h?['bell',h.title,'تذكير يومي '+(a.time?fmt(toMin(a.time)):'بدون'),1]:null;
+    case 'city':return CITIES[a.city]?['prayer','المدينة: '+CITIES[a.city][0],'تغيير مدينة أوقات الصلاة',1]:null;
+  }
+  return null;
+}
+function runAction(a){
+  const okD=/^\d{4}-\d{2}-\d{2}$/,okT=/^\d{2}:\d{2}$/;
+  const it=a.id?S.items.find(i=>i.id===a.id):null,h=a.id?S.habits.find(x=>x.id===a.id):null;
+  if(a.type==='event'||a.type==='task')return addAction(a);
+  if(a.type==='habit'){if(!S.habits.some(x=>x.title===a.title))S.habits.push({id:uid(),title:String(a.title).slice(0,80),time:okT.test(a.time||'')?a.time:'',log:{}});return}
+  if(a.type==='done'&&it)it.done=true;
+  if(a.type==='delete'&&it)S.items=S.items.filter(i=>i!==it);
+  if(a.type==='move'&&it){if(okD.test(a.date||''))it.date=a.date;if(a.time===null||a.time==='')it.time='';else if(okT.test(a.time||''))it.time=a.time}
+  if(a.type==='log_habit'&&h){h.log=h.log||{};h.log[okD.test(a.date||'')?a.date:key(new Date())]=1}
+  if(a.type==='habit_time'&&h)h.time=okT.test(a.time||'')?a.time:'';
+  if(a.type==='city'&&CITIES[a.city])S.city=a.city;
+}
 function vAssistant(){
-  const log=chat.map((m,i)=>m.role==='user'?'<div style="align-self:flex-start;max-width:85%;background:#14211C;color:#fff;border-radius:18px 18px 18px 4px;padding:10px 14px;white-space:pre-wrap">'+esc(m.text)+'</div>':
-    '<div style="align-self:flex-end;max-width:90%;display:flex;flex-direction:column;gap:8px"><div class="card" style="border-radius:18px 18px 4px 18px;white-space:pre-wrap">'+esc(m.text)+'</div>'+(m.actions&&m.actions.length?m.actions.map(a=>'<div class="card row" style="border:1px solid var(--line)"><span style="width:40px;height:40px;border-radius:12px;background:'+(a.type==='habit'?'var(--warm)':'var(--tint)')+';display:grid;place-items:center;flex:none;color:'+(a.type==='habit'?'var(--warmT)':'var(--tealT)')+'">'+ic(a.type==='habit'?'habits':a.type==='event'?'schedule':'tick',20)+'</span><span style="display:flex;flex-direction:column"><b>'+esc(a.title)+'</b><span class="mute">'+(a.type==='habit'?'عادة يومية':esc(descDate(a)))+'</span></span></div>').join('')+(m.state==='new'?'<div class="row"><button class="btn" data-acc="'+i+'" style="flex:1">إضافة</button><button class="btn alt" data-rej="'+i+'" style="flex:1">تجاهل</button></div>':'<span class="mute">'+(m.state==='added'?'تمت الإضافة ✓':'تم التجاهل')+'</span>'):'')+'</div>').join('');
-  return '<h1>المساعد</h1>'+
-  '<div style="display:flex;flex-direction:column;gap:12px" id="log">'+(chat.length?log:'<div class="empty">قل لي وش عندك وأنا أرتبه لك.<br>مثال: «عندي اجتماع بكرة الساعة ١٠ وذكّرني أشتري هدية لأمي قبل الخميس»</div>')+(busy?'<div class="card mute" style="align-self:flex-end" id="think">يفكر…</div>':'')+'</div>'+
-  '<div class="chips">'+['وش عندي بكرة؟','رتّب لي يومي','اقترح لي عادة مفيدة','كم باقي على الصلاة؟'].map(t=>'<button class="chip" data-say="'+esc(t)+'">'+t+'</button>').join('')+'</div>'+
-  '<form class="ask" id="askF"><label for="ai" style="position:absolute;width:1px;height:1px;overflow:hidden">اكتب طلبك</label><input id="ai" class="inp" placeholder="اكتب طلبك…" autocomplete="off"><button type="button" class="mic" id="micB" aria-label="تحدث"'+(DICT||NATIVE||SR?'':' hidden')+'>'+ic('mic',22,2)+'</button><button class="mic" style="background:var(--teal);color:#fff" aria-label="إرسال">'+ic('tick',22,2.4)+'</button></form>'+
+  const log=chat.map((m,i)=>{
+    if(m.role==='user')return '<div style="align-self:flex-start;max-width:85%;background:#14211C;color:#fff;border-radius:18px 18px 18px 4px;padding:10px 14px;white-space:pre-wrap">'+esc(m.text)+'</div>';
+    const acts=(m.actions||[]).map((a,j)=>{const inf=actInfo(a);if(!inf)return '';const on=m.state==='new'?a.sel!==false:m.state==='added'&&a.sel!==false;
+      return '<div class="card row" style="border:1px solid var(--line);padding:10px 12px;'+(m.state!=='new'&&!on?'opacity:.55':'')+'">'+(m.state==='new'?'<button class="chk" data-asel="'+i+':'+j+'" aria-pressed="'+on+'" aria-label="اختيار: '+esc(inf[1])+'" style="width:40px;height:40px"><i style="'+(on?'background:var(--teal);border-color:var(--teal)':'')+'">'+(on?'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICON.tick+'</svg>':'')+'</i></button>':'<span style="width:40px;display:grid;place-items:center;color:var(--tealT)">'+ic(inf[0],20)+'</span>')+'<span style="display:flex;flex-direction:column;flex:1"><b>'+esc(inf[1])+'</b><span class="mute">'+esc(inf[2])+'</span></span></div>'}).join('');
+    const n=(m.actions||[]).filter(a=>actInfo(a)).length;
+    return '<div style="align-self:flex-end;max-width:92%;display:flex;flex-direction:column;gap:8px;width:100%"><div class="card" style="border-radius:18px 18px 4px 18px;white-space:pre-wrap;align-self:flex-end">'+esc(m.text)+'</div>'+
+      (n?acts+(m.state==='new'?'<div class="row"><button class="btn" data-acc="'+i+'" style="flex:1">نفّذ اللي اخترته</button><button class="btn alt" data-rej="'+i+'" style="flex:1">لا، شكرًا</button></div>':'<span class="mute">'+(m.state==='added'?'تم التنفيذ بعد موافقتك ✓':'ما نفّذت شي')+'</span>'):'')+'</div>'}).join('');
+  return '<h1>المساعد</h1>'+aiSettings()+
+  '<div style="display:flex;flex-direction:column;gap:12px" id="log">'+(chat.length?log:'<div class="empty">أنا أتابع عاداتك وجدولك، وأجاوب أسئلتك، وأقترح عليك. وإذا طلبت مني شي أسويه بعد ما توافق.<br>مثال: «عندي اجتماع بكرة الساعة ١٠ وذكّرني أشتري هدية لأمي قبل الخميس»</div>')+(busy?'<div class="card mute" style="align-self:flex-end" id="think">يفكر…</div>':'')+'</div>'+
+  '<div class="chips">'+['وش عندي بكرة؟','حلّل عاداتي واقترح علي','رتّب لي يومي','وش اللي فاتني هالأسبوع؟'].map(t=>'<button class="chip" data-say="'+esc(t)+'">'+t+'</button>').join('')+'</div>'+
+  '<form class="ask" id="askF"><label for="ai" style="position:absolute;width:1px;height:1px;overflow:hidden">اكتب طلبك</label><input id="ai" class="inp" placeholder="اكتب أو اسأل…" autocomplete="off"><button type="button" class="mic" id="micB" aria-label="تحدث"'+(DICT||NATIVE||SR?'':' hidden')+'>'+ic('mic',22,2)+'</button><button class="mic" style="background:var(--teal);color:#fff" aria-label="إرسال">'+ic('tick',22,2.4)+'</button></form>'+
   (chat.length?'<button class="chip" id="clr" style="align-self:center">محادثة جديدة</button>':'');
 }
 function descDate(a){
@@ -237,9 +286,11 @@ function descDate(a){
 function streak(h){let n=0,d=new Date();if(!(h.log||{})[key(d)])d=addDays(d,-1);while((h.log||{})[key(d)]){n++;d=addDays(d,-1)}return n}
 function vHabits(){
   const k=key(new Date()),done=S.habits.filter(h=>h.log&&h.log[k]).length,week=[...Array(7)].map((_,i)=>addDays(new Date(),i-6));
-  return '<h1>العادات</h1><div class="hero"><span class="s">إنجاز اليوم</span><span class="b">'+ar(done)+' من '+ar(S.habits.length)+'</span></div>'+
-  '<div class="list">'+(S.habits.length?S.habits.map(h=>{const on=!!(h.log&&h.log[k]),st=streak(h);return '<div class="it'+(on?' done':'')+'" style="padding:10px 12px"><button class="chk" data-hab="'+esc(h.id)+'" aria-pressed="'+on+'" aria-label="تم: '+esc(h.title)+'"><i>'+(on?'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICON.tick+'</svg>':'')+'</i></button><span class="t"><b style="text-decoration:none;color:var(--ink)">'+esc(h.title)+'</b><span>'+(st?'سلسلة '+ar(st)+' يوم':'ابدأ السلسلة اليوم')+'</span><span style="display:flex;gap:4px;margin-top:4px" aria-hidden="true">'+week.map(d=>'<i style="width:12px;height:12px;border-radius:6px;background:'+((h.log||{})[key(d)]?'var(--amber)':'var(--line)')+'"></i>').join('')+'</span></span><button class="x" data-hdel="'+esc(h.id)+'" aria-label="حذف '+esc(h.title)+'">'+ic('x',18)+'</button></div>'}).join(''):'<div class="empty">ما عندك عادات للحين. اختر وحدة تحت أو اكتب عادتك.</div>')+'</div>'+
-  '<form class="ask" id="habF"><label for="hb" style="position:absolute;width:1px;height:1px;overflow:hidden">عادة جديدة</label><input id="hb" class="inp" placeholder="عادة جديدة…" maxlength="80"><button class="mic" style="background:var(--teal);color:#fff" aria-label="إضافة عادة">'+ic('tick',22,2.4)+'</button></form>'+
+  const tot=S.habits.reduce((n,h)=>n+habitStats(h).w,0),rate=S.habits.length?Math.round(tot*100/(S.habits.length*7)):0;
+  return '<h1>العادات</h1><div class="hero"><span class="row" style="justify-content:space-between;align-items:flex-end"><span style="display:flex;flex-direction:column"><span class="s">إنجاز اليوم</span><span class="b">'+ar(done)+' من '+ar(S.habits.length)+'</span></span><span style="display:flex;flex-direction:column;text-align:end"><span class="s">التزامك هالأسبوع</span><span class="g" style="font-size:20px">'+ar(rate)+'٪</span></span></span></div>'+
+  (S.habits.length?'<button class="btn alt" data-say="حلّل عاداتي واقترح علي كيف ألتزم أكثر">'+ic('assistant',18)+' حلّل عاداتي واقترح علي</button>':'')+
+  '<div class="list">'+(S.habits.length?S.habits.map(h=>{const on=!!(h.log&&h.log[k]),st=streak(h);return '<div class="it'+(on?' done':'')+'" style="padding:10px 12px"><button class="chk" data-hab="'+esc(h.id)+'" aria-pressed="'+on+'" aria-label="تم: '+esc(h.title)+'"><i>'+(on?'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICON.tick+'</svg>':'')+'</i></button><span class="t"><b style="text-decoration:none;color:var(--ink)">'+esc(h.title)+'</b><span>'+(st?'سلسلة '+ar(st)+' يوم':'ابدأ السلسلة اليوم')+' · هالأسبوع '+ar(habitStats(h).w)+'/٧'+(h.time?' · '+fmt(toMin(h.time)):'')+'</span><span style="display:flex;gap:4px;margin-top:4px" aria-hidden="true">'+week.map(d=>'<i style="width:12px;height:12px;border-radius:6px;background:'+((h.log||{})[key(d)]?'var(--amber)':'var(--line)')+'"></i>').join('')+'</span></span><button class="x" data-hdel="'+esc(h.id)+'" aria-label="حذف '+esc(h.title)+'">'+ic('x',18)+'</button></div>'}).join(''):'<div class="empty">ما عندك عادات للحين. اختر وحدة تحت أو اكتب عادتك.</div>')+'</div>'+
+  '<form class="ask" id="habF"><label for="hb" style="position:absolute;width:1px;height:1px;overflow:hidden">عادة جديدة</label><input id="hb" class="inp" placeholder="عادة جديدة…" maxlength="80"><label for="hbt" style="position:absolute;width:1px;height:1px;overflow:hidden">وقت التذكير</label><input id="hbt" type="time" class="inp" style="width:120px;flex:none;padding:0 10px;border-radius:24px" title="وقت التذكير اليومي"><button class="mic" style="background:var(--teal);color:#fff" aria-label="إضافة عادة">'+ic('tick',22,2.4)+'</button></form>'+
   '<div class="chips">'+['المشي ٣٠ دقيقة','قراءة الورد اليومي','شرب ٨ أكواب ماء','النوم قبل ١١','قراءة ١٠ صفحات'].filter(t=>!S.habits.some(h=>h.title===t)).map(t=>'<button class="chip" data-hsug="'+esc(t)+'">+ '+t+'</button>').join('')+'</div>';
 }
 function vPrayer(){
@@ -274,6 +325,7 @@ function tick(){
     const due=start.getTime()-(+it.remind)*60000,diff=now.getTime()-due;
     if(diff>=0&&diff<30*60000)fire('i'+it.id+it.date+it.time,it.title,+it.remind?'بعد '+dur(+it.remind)+' · '+fmt(toMin(it.time)):'حان الوقت الحين');
   }
+  for(const h of S.habits){if(!h.time||(h.log||{})[k])continue;const m=toMin(h.time);if(n>=m&&n<m+30)fire('h'+h.id+k,'وقت عادتك: '+h.title,'سجّلها إذا خلصتها')}
   if(S.pre>=0)for(const p of prayers(now,S.city)){
     if(p.id==='sunrise')continue;
     if(S.pre>0&&n>=p.min-S.pre&&n<p.min)fire('p'+k+p.id+'pre','باقي '+dur(p.min-n)+' على صلاة '+p.name,fmt(p.min));
@@ -285,11 +337,17 @@ function addAction(a){
   if(a.type==='habit'){if(!S.habits.some(h=>h.title===a.title))S.habits.push({id:uid(),title:String(a.title).slice(0,80),log:{}});return}
   S.items.push({id:uid(),title:String(a.title||'').slice(0,120),date:/^\d{4}-\d{2}-\d{2}$/.test(a.date||'')?a.date:key(new Date()),time:/^\d{2}:\d{2}$/.test(a.time||'')?a.time:'',kind:a.type==='event'?'event':'task',remind:a.remind==null||a.remind===''?(a.time?30:null):Math.max(0,Math.min(10080,+a.remind||0)),done:false});
 }
+function habitStats(h){
+  const t=new Date();let w=0,m=0;for(let i=0;i<30;i++){const on=(h.log||{})[key(addDays(t,-i))];if(on){m++;if(i<7)w++}}
+  let best=0,run=0;for(let i=89;i>=0;i--){if((h.log||{})[key(addDays(t,-i))]){run++;best=Math.max(best,run)}else run=0}
+  return{w,m,best,cur:streak(h),last14:[...Array(14)].map((_,i)=>(h.log||{})[key(addDays(t,i-13))]?'✓':'✗').join('')};
+}
 function context(){
-  const now=new Date(),days=[...Array(8)].map((_,i)=>addDays(now,i));
-  const items=days.map(d=>{const l=dayItems(key(d));return l.length?key(d)+' ('+WD[d.getDay()]+'): '+l.map(i=>(i.time||'بدون وقت')+' '+i.title+(i.done?' [تم]':'')).join('، '):''}).filter(Boolean).join('\n')||'لا شيء';
+  const now=new Date(),days=[...Array(15)].map((_,i)=>addDays(now,i-7));
+  const items=days.map(d=>{const l=dayItems(key(d));return l.length?key(d)+' ('+WD[d.getDay()]+'): '+l.map(i=>'[id='+i.id+'] '+(i.time||'بدون وقت')+' '+(i.kind==='event'?'موعد':'مهمة')+': '+i.title+(i.done?' (منجز)':' (غير منجز)')).join(' | '):''}).filter(Boolean).join('\n')||'لا شيء';
   const pr=prayers(now,S.city).map(p=>p.name+' '+pad(Math.floor(p.min/60))+':'+pad(p.min%60)).join('، ');
-  return 'التاريخ اليوم: '+key(now)+' ('+WD[now.getDay()]+')، الساعة الآن '+pad(now.getHours())+':'+pad(now.getMinutes())+'. الهجري: '+fHij(now)+'. المدينة: '+CITIES[S.city][0]+'. أوقات الصلاة اليوم (أم القرى): '+pr+'. اسم المستخدم: '+(S.name||'غير معروف')+'.\nالمواعيد والمهام في الأيام القادمة:\n'+items+'\nالعادات: '+(S.habits.map(h=>h.title).join('، ')||'لا شيء');
+  const hb=S.habits.map(h=>{const s=habitStats(h);return '[id='+h.id+'] '+h.title+(h.time?' (تذكير '+h.time+')':'')+': اليوم '+((h.log||{})[key(now)]?'منجزة':'غير منجزة')+'، آخر ١٤ يوم (من الأقدم) '+s.last14+'، هالأسبوع '+s.w+'/7، آخر ٣٠ يوم '+s.m+'/30، السلسلة الحالية '+s.cur+'، أفضل سلسلة '+s.best}).join('\n')||'لا توجد عادات';
+  return 'اليوم: '+key(now)+' ('+WD[now.getDay()]+')، الساعة '+pad(now.getHours())+':'+pad(now.getMinutes())+'. الهجري: '+fHij(now)+'. المدينة: '+CITIES[S.city][0]+' (المفتاح '+S.city+'). أوقات الصلاة اليوم (أم القرى): '+pr+'. اسم المستخدم: '+(S.name||'غير معروف')+'.\n\nالمواعيد والمهام (من أسبوع فات إلى أسبوع قدام):\n'+items+'\n\nالعادات:\n'+hb+'\n\nمفاتيح المدن المتاحة: '+Object.keys(CITIES).join(', ');
 }
 function localParse(text){
   const now=new Date();let d=now;
@@ -298,17 +356,33 @@ function localParse(text){
   if(m&&+m[1]<=12){let h=+m[1];if(/م|مساء|العصر|الليل/.test(m[3]||'')&&h<12)h+=12;else if(!m[3]&&h<7)h+=12;time=pad(h)+':'+(m[2]||'00')}
   return{reply:'سجلتها لك. (المساعد الذكي غير متاح هنا، فاستخدمت فهم بسيط للطلب.)',actions:[{type:/اجتماع|موعد/.test(text)?'event':'task',title:text.replace(/^(ذكرني|ذكّرني|سجل|سجّل)\s*/,'').slice(0,80),date:key(d),time,remind:time?30:null}]};
 }
+function extractJSON(t){if(t&&typeof t==='object')return t;t=String(t||'');const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<a)throw new Error('bad');return JSON.parse(t.slice(a,b+1))}
+async function callAPI(prompt){
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':lsGet('sramadah-key'),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:lsGet('sramadah-model')||MODELS[0][0],max_tokens:1500,messages:[{role:'user',content:prompt}]})});
+  if(!r.ok){const e=new Error('http');e.code=r.status===401?'bad_key':r.status===429?'rate_limited':r.status===404?'bad_model':r.status>=500?'down':'http';throw e}
+  const j=await r.json();return (j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('');
+}
+async function think(prompt){
+  if(SAMPLE){const r=await SAMPLE(prompt,{modelTier:'default'});return r.text}
+  if(lsGet('sramadah-key'))return callAPI(prompt);
+  const e=new Error('none');e.code='no_ai';throw e;
+}
 async function ask(text){
   text=text.trim();if(!text||busy)return;
   chat.push({role:'user',text});busy=true;ss.set('chat',chat);if(tab()!=='assistant')location.hash='assistant';else render();
   let res=null;
-  if(SAMPLE){
-    const hist=chat.slice(-8,-1).map(m=>(m.role==='user'?'المستخدم: ':'المساعد: ')+m.text).join('\n');
-    const prompt='أنت «مساعدك الذكي»، مساعد شخصي يومي يتكلم باللهجة السعودية بإيجاز ولطف. ترتّب المواعيد والمهام والعادات وتجاوب على الأسئلة عن جدول المستخدم.\n\n'+context()+'\n\nالمحادثة السابقة:\n'+(hist||'لا يوجد')+'\n\nطلب المستخدم الآن: '+text+'\n\nأرجع JSON فقط بهذا الشكل بدون أي نص آخر:\n{"reply":"ردك القصير بالعربي","actions":[{"type":"event|task|habit","title":"عنوان قصير","date":"YYYY-MM-DD أو null","time":"HH:MM بنظام ٢٤ ساعة أو null","remind":"عدد الدقائق قبل الموعد للتذكير، أو null"}]}\n- actions تكون فاضية [] إذا كان الطلب سؤال أو كلام عادي.\n- «قبل الخميس» = موعد نهائي: حط التاريخ يوم الأربعاء والتذكير مناسب.\n- إذا ما ذكر وقت للمهمة خلّ time = null.\n- للمواعيد ذات الوقت حط remind = 30 إلا إذا طلب غيره.\n- لا تخترع معلومات عن المستخدم.';
-    try{const v=await SAMPLE.json(prompt,{modelTier:'default'});res=typeof v==='string'?JSON.parse(v):v}
-    catch(e){res={reply:e&&e.code==='rate_limited'?'كثرت الطلبات، جرّب بعد شوي.':e&&e.code==='not_granted'?'ما أقدر أستخدم الذكاء هنا بدون موافقتك. سجلت طلبك بشكل بسيط.':'صار خطأ بسيط، جرّب مرة ثانية.',actions:[]};if(e&&e.code==='not_granted'){SAMPLE=null;const l=localParse(text);res.actions=l.actions}}
-  }else res=localParse(text);
-  const actions=Array.isArray(res&&res.actions)?res.actions.filter(a=>a&&a.title).slice(0,8):[];
+  if(aiMode()){
+    const hist=chat.slice(-10,-1).map(m=>(m.role==='user'?'المستخدم: ':'المساعد: ')+m.text).join('\n');
+    const prompt='أنت «مساعدك الذكي» (sramadah ai)، مساعد شخصي يومي داخل تطبيق جوال. تتكلم باللهجة السعودية بإيجاز ولطف واحترام. شغلك:\n١) تتابع عادات المستخدم من بياناته وتلاحظ الأنماط (الأيام اللي يفوّت فيها، السلاسل، النسب) وتشجعه بصدق.\n٢) تقترح عليه اقتراحات عملية قصيرة مبنية على بياناته.\n٣) تجاوب على أسئلته، عن جدوله أو أي سؤال عام مفيد.\n٤) تقترح إجراءات تنفّذها بالنيابة عنه. الإجراءات ما تتنفذ إلا بعد ما يوافق عليها المستخدم بنفسه، فاقترحها بوضوح.\n\nبيانات المستخدم الآن:\n'+context()+'\n\nالمحادثة السابقة:\n'+(hist||'لا يوجد')+'\n\nرسالة المستخدم الآن: '+text+
+    '\n\nأرجع JSON فقط، بدون أي نص قبله أو بعده، بهذا الشكل:\n{"reply":"ردك بالعربي، قصير وواضح، وتقدر تستخدم أسطر جديدة","actions":[...]}\nأنواع الإجراءات المسموحة:\n- {"type":"event"|"task","title":"…","date":"YYYY-MM-DD","time":"HH:MM أو null","remind":دقائق قبل الموعد أو null}\n- {"type":"habit","title":"…","time":"HH:MM للتذكير اليومي أو null"}\n- {"type":"done","id":"معرّف مهمة موجودة"}\n- {"type":"delete","id":"معرّف مهمة موجودة"}\n- {"type":"move","id":"معرّف مهمة موجودة","date":"YYYY-MM-DD","time":"HH:MM أو null"}\n- {"type":"log_habit","id":"معرّف عادة موجودة","date":"YYYY-MM-DD"}\n- {"type":"habit_time","id":"معرّف عادة موجودة","time":"HH:MM أو null"}\n- {"type":"city","city":"مفتاح مدينة من القائمة"}\nقواعد:\n- actions = [] إذا كانت الرسالة سؤال أو دردشة وما فيها طلب تنفيذ، إلا إذا كان عندك اقتراح عملي واضح ينفعه، فاقترحه كإجراء والمستخدم يقرر.\n- استخدم المعرّفات (id) كما هي من البيانات بالضبط، ولا تخترع معرّفات.\n- «قبل الخميس» يعني موعد نهائي: حط التاريخ قبل الخميس بيوم.\n- لا تحط مواعيد وقت الصلاة إذا قدرت تتجنبها.\n- لا تخترع معلومات عن المستخدم، ولا تقول إنك نفّذت شي: أنت تقترح وهو يوافق.';
+    try{res=extractJSON(await think(prompt))}
+    catch(e){
+      const c=e&&e.code;
+      res={reply:c==='bad_key'?'مفتاح API غير صحيح. راجعه من إعدادات المساعد فوق.':c==='rate_limited'?'كثرت الطلبات أو خلص رصيد حسابك في Anthropic. جرّب بعد شوي.':c==='bad_model'?'النموذج المختار غير متاح لحسابك. اختر نموذج ثاني من الإعدادات.':c==='not_granted'?'ما أقدر أستخدم الذكاء بدون موافقتك.':e instanceof TypeError?'ما قدرت أتصل بالإنترنت. تأكد من الاتصال وجرّب مرة ثانية.':'صار خطأ بسيط، جرّب مرة ثانية.',actions:[]};
+      if(c==='not_granted')SAMPLE=null;
+    }
+  }else{res=localParse(text);res.reply='المساعد الذكي غير مفعّل، فسجلت طلبك بفهم بسيط. فعّله من الإعدادات فوق عشان يحلل عاداتك ويقترح عليك ويجاوب أسئلتك.'}
+  const actions=Array.isArray(res&&res.actions)?res.actions.filter(a=>a&&actInfo(a)).slice(0,10):[];
   chat.push({role:'ai',text:String(res&&res.reply||'تمام.'),actions,state:actions.length?'new':''});
   busy=false;ss.set('chat',chat);render();
 }
@@ -322,8 +396,10 @@ document.addEventListener('click',e=>{
   else if(d.hdel){S.habits=S.habits.filter(x=>x.id!==d.hdel);save();render()}
   else if(d.hsug){S.habits.push({id:uid(),title:d.hsug,log:{}});save();render()}
   else if(d.say){ask(d.say)}
-  else if(d.acc){const m=chat[+d.acc];if(m&&m.state==='new'){m.actions.forEach(addAction);m.state='added';ss.set('chat',chat);save();render();toast('تمت الإضافة',m.actions.length>1?'أضفت '+ar(m.actions.length)+' عناصر':m.actions[0].title)}}
+  else if(d.acc){const m=chat[+d.acc];if(m&&m.state==='new'){const go=m.actions.filter(a=>a.sel!==false&&actInfo(a));go.forEach(runAction);m.state=go.length?'added':'rej';ss.set('chat',chat);save();render();if(go.length)toast('تم بعد موافقتك',go.length>1?'نفّذت '+ar(go.length)+' إجراءات':actInfo(go[0])?go[0].title||'تم':'تم')}}
+  else if(d.asel){const[i,j]=d.asel.split(':').map(Number),a=chat[i]&&chat[i].actions[j];if(a){a.sel=a.sel===false;ss.set('chat',chat);render()}}
   else if(d.rej){const m=chat[+d.rej];if(m){m.state='rej';ss.set('chat',chat);render()}}
+  else if(b.id==='keyDel'){lsSet('sramadah-key','');render();toast('انحذف المفتاح','المساعد رجع للفهم البسيط')}
   else if(b.id==='clr'){chat=[];ss.set('chat',chat);render()}
   else if(b.id==='notif'){try{Promise.resolve(Notification.requestPermission()).then(p=>{render();if(p!=='granted')toast('الإشعارات غير متاحة هنا','التذكيرات بتطلع داخل التطبيق وهو مفتوح')}).catch(()=>toast('الإشعارات غير متاحة هنا','التذكيرات بتطلع داخل التطبيق وهو مفتوح'))}catch(err){toast('الإشعارات غير متاحة هنا','التذكيرات بتطلع داخل التطبيق وهو مفتوح')}}
   else if(b.id==='testN'){if(NATIVE){try{window.Android.testNotify()}catch(err){}}else toast('هذا صوت التنبيه','تنبيهات المواعيد والصلاة تطلع بهالصوت')}
@@ -353,7 +429,8 @@ document.addEventListener('submit',e=>{
   if(f.id==='addF'){const v=Object.fromEntries(new FormData(f));if(!v.title.trim())return;S.items.push({id:uid(),title:v.title.trim().slice(0,120),date:v.date||key(new Date()),time:v.time||'',kind:v.kind,remind:v.remind===''?null:+v.remind,done:false});ss.set('sel',v.date);save();render();toast('انضاف للجدول',v.title)}
   else if(f.id==='askF'){const i=$('#ai');const t=i.value;i.value='';ask(t)}
   else if(f.id==='quick'){const t=$('#qa').value;ask(t)}
-  else if(f.id==='habF'){const t=$('#hb').value.trim();if(t){S.habits.push({id:uid(),title:t.slice(0,80),log:{}});save();render()}}
+  else if(f.id==='habF'){const t=$('#hb').value.trim(),tm=$('#hbt').value;if(t){S.habits.push({id:uid(),title:t.slice(0,80),time:tm||'',log:{}});save();render()}}
+  else if(f.id==='keyF'){const k=$('#apik').value.trim();lsSet('sramadah-model',$('#apim').value);if(k){if(!/^sk-ant-/.test(k)){toast('المفتاح غير صحيح','مفتاح Claude يبدأ بـ sk-ant-');return}lsSet('sramadah-key',k)}render();if(aiMode())toast('المساعد الذكي جاهز','جرّب تسأله: حلّل عاداتي واقترح علي')}
   else if(f.id==='nameF'){const t=$('#nm').value.trim();if(t){S.name=t.slice(0,40);save();render()}}
 });
 document.addEventListener('change',e=>{
