@@ -1,30 +1,24 @@
 package com.sramadah.ai;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.speech.RecognizerIntent;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import org.json.JSONObject;
-
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.util.ArrayList;
 
 public class MainActivity extends Activity {
     // The app page is loaded under this https origin so that localStorage keeps the user's data.
     private static final String BASE_URL = "https://app.sramadah.ai/";
-    private static final int REQ_SPEECH = 42;
     private static final int REQ_NOTIF = 7;
     private WebView web;
 
@@ -40,10 +34,6 @@ public class MainActivity extends Activity {
             Reminders.show(getApplicationContext(), 1, "هذا صوت التنبيه", "تنبيهات المواعيد والصلاة تطلع بهالصوت");
         }
 
-        @JavascriptInterface
-        public void listen() {
-            runOnUiThread(MainActivity.this::startSpeech);
-        }
     }
 
     @Override
@@ -82,32 +72,6 @@ public class MainActivity extends Activity {
         } else {
             web.loadDataWithBaseURL(BASE_URL, readAsset("index.html"), "text/html", "utf-8", null);
         }
-    }
-
-    private void startSpeech() {
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA");
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA");
-        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "تكلّم… وش تبغى أرتّب لك؟");
-        try {
-            startActivityForResult(i, REQ_SPEECH);
-        } catch (ActivityNotFoundException e) {
-            js("window.__speechErr&&window.__speechErr('no_app')");
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_SPEECH || resultCode != RESULT_OK || data == null) return;
-        ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        if (r == null || r.isEmpty()) return;
-        js("window.__speech&&window.__speech(" + JSONObject.quote(r.get(0)) + ")");
-    }
-
-    private void js(String code) {
-        if (web != null) web.evaluateJavascript(code, null);
     }
 
     private String readAsset(String name) {
