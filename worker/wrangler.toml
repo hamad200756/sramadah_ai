@@ -1,5 +1,7 @@
 name = "sramadah-ai"
 main = "src/index.js"
+# Cloudflare account (an ID, not a secret)
+account_id = "4671d398741b323a6e2b9a78834929a9"
 compatibility_date = "2025-01-01"
 
 [vars]
