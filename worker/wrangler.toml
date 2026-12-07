@@ -1,0 +1,18 @@
+name = "sramadah-ai"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+MODEL = "claude-haiku-5-5"
+DAILY_PER_DEVICE = "20"
+DAILY_PER_IP = "60"
+DAILY_TOTAL = "500"
+ALLOWED_ORIGINS = "https://app.sramadah.ai,https://hamad200756.github.io"
+
+[[durable_objects.bindings]]
+name = "LIMITS"
+class_name = "Limits"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Limits"]

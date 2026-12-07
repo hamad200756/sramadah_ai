@@ -225,14 +225,18 @@ function vSchedule(){
 let chat=ss.get('chat',[]),pending=null,busy=false;
 const lsGet=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
 const lsSet=(k,v)=>{try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}};
+// Free AI server (worker/). Empty until the Cloudflare Worker is deployed.
+const PROXY_URL='';
+const deviceId=()=>{let d=lsGet('sramadah-device');if(!d){d=(crypto.randomUUID?crypto.randomUUID():uid()+uid()+uid());lsSet('sramadah-device',d)}return d};
 const MODELS=[['claude-haiku-5-5','سريع واقتصادي'],['claude-sonnet-5-5','أذكى وأدق']];
-const aiMode=()=>SAMPLE?'claude':lsGet('sramadah-key')?'key':'';
+const aiMode=()=>SAMPLE?'claude':lsGet('sramadah-key')?'key':PROXY_URL?'free':'';
 function aiSettings(){
   const m=aiMode(),k=lsGet('sramadah-key'),model=lsGet('sramadah-model')||MODELS[0][0];
-  const badge=m==='claude'?'<span style="color:var(--tealT)">● المساعد الذكي شغّال</span>':m==='key'?'<span style="color:var(--tealT)">● المساعد الذكي شغّال بمفتاحك</span>':'<span style="color:var(--warmT)">● المساعد الذكي غير مفعّل</span>';
+  const left=ss.get('left',null);
+  const badge=m==='claude'?'<span style="color:var(--tealT)">● المساعد الذكي شغّال</span>':m==='key'?'<span style="color:var(--tealT)">● المساعد الذكي شغّال بمفتاحك</span>':m==='free'?'<span style="color:var(--tealT)">● المساعد الذكي مجاني'+(left!=null?' · باقي لك '+ar(left)+' سؤال اليوم':' · ٢٠ سؤال في اليوم')+'</span>':'<span style="color:var(--warmT)">● المساعد الذكي غير مفعّل</span>';
   if(m==='claude')return '<div class="mute">'+badge+'</div>';
   return '<details class="card"'+(m?'':' open')+'><summary>'+badge+'</summary><form id="keyF" style="display:flex;flex-direction:column;gap:10px">'+
-  '<span class="mute">عشان يفهم ويحلل ويقترح، المساعد يحتاج مفتاح Claude API من حسابك في Anthropic. المفتاح ينحفظ في جوالك بس، ويروح مباشرة لـ Anthropic، والاستخدام ينحسب على حسابك.</span>'+
+  (m==='free'?'<span class="mute">المساعد مجاني للكل بحد يومي. إذا تبي أسئلة بلا حد، تقدر تحط مفتاح Claude API الخاص فيك، والاستخدام ينحسب على حسابك.</span>':'<span class="mute">عشان يفهم ويحلل ويقترح، المساعد يحتاج مفتاح Claude API من حسابك في Anthropic. المفتاح ينحفظ في جوالك بس، ويروح مباشرة لـ Anthropic، والاستخدام ينحسب على حسابك.</span>')+
   '<a href="https://console.anthropic.com/settings/keys" style="color:var(--tealT);font-size:14px">احصل على مفتاح من console.anthropic.com</a>'+
   '<label class="field">مفتاح API<input id="apik" type="password" autocomplete="off" spellcheck="false" dir="ltr" placeholder="'+(k?'محفوظ ••••'+esc(k.slice(-4)):'sk-ant-…')+'"></label>'+
   '<label class="field">النموذج<select id="apim">'+MODELS.map(([v,l])=>'<option value="'+v+'"'+(v===model?' selected':'')+'>'+l+'</option>').join('')+'</select></label>'+
@@ -365,6 +369,14 @@ async function callAPI(prompt){
 async function think(prompt){
   if(SAMPLE){const r=await SAMPLE(prompt,{modelTier:'default'});return r.text}
   if(lsGet('sramadah-key'))return callAPI(prompt);
+  if(PROXY_URL){
+    const r=await fetch(PROXY_URL+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({prompt,device:deviceId()})});
+    const j=await r.json().catch(()=>({}));
+    if(r.status===429&&j.error==='limit'){ss.set('left',0);const e=new Error('limit');e.code=j.reason==='total'?'free_total':'free_limit';throw e}
+    if(!r.ok){const e=new Error('http');e.code='down';throw e}
+    if(typeof j.left==='number')ss.set('left',j.left);
+    return j.text;
+  }
   const e=new Error('none');e.code='no_ai';throw e;
 }
 async function ask(text){
@@ -378,7 +390,7 @@ async function ask(text){
     try{res=extractJSON(await think(prompt))}
     catch(e){
       const c=e&&e.code;
-      res={reply:c==='bad_key'?'مفتاح API غير صحيح. راجعه من إعدادات المساعد فوق.':c==='rate_limited'?'كثرت الطلبات أو خلص رصيد حسابك في Anthropic. جرّب بعد شوي.':c==='bad_model'?'النموذج المختار غير متاح لحسابك. اختر نموذج ثاني من الإعدادات.':c==='not_granted'?'ما أقدر أستخدم الذكاء بدون موافقتك.':e instanceof TypeError?'ما قدرت أتصل بالإنترنت. تأكد من الاتصال وجرّب مرة ثانية.':'صار خطأ بسيط، جرّب مرة ثانية.',actions:[]};
+      res={reply:c==='free_limit'?'خلصت أسئلتك المجانية لليوم (٢٠ سؤال). ترجع لك بكرة إن شاء الله، أو تقدر تحط مفتاحك الخاص من الإعدادات فوق.':c==='free_total'?'المساعد المجاني وصل حده اليومي لكل المستخدمين. جرّب بكرة، أو حط مفتاحك الخاص من الإعدادات فوق.':c==='down'?'المساعد مو متاح الحين، جرّب بعد شوي.':c==='bad_key'?'مفتاح API غير صحيح. راجعه من إعدادات المساعد فوق.':c==='rate_limited'?'كثرت الطلبات أو خلص رصيد حسابك في Anthropic. جرّب بعد شوي.':c==='bad_model'?'النموذج المختار غير متاح لحسابك. اختر نموذج ثاني من الإعدادات.':c==='not_granted'?'ما أقدر أستخدم الذكاء بدون موافقتك.':e instanceof TypeError?'ما قدرت أتصل بالإنترنت. تأكد من الاتصال وجرّب مرة ثانية.':'صار خطأ بسيط، جرّب مرة ثانية.',actions:[]};
       if(c==='not_granted')SAMPLE=null;
     }
   }else{res=localParse(text);res.reply='المساعد الذكي غير مفعّل، فسجلت طلبك بفهم بسيط. فعّله من الإعدادات فوق عشان يحلل عاداتك ويقترح عليك ويجاوب أسئلتك.'}

@@ -3,3 +3,7 @@ android/build/
 android/app/build/
 android/app/src/main/assets/
 *.apk
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+worker/package*.json
